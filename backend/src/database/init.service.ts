@@ -1,0 +1,215 @@
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { DatabaseService } from './database.service';
+
+@Injectable()
+export class DatabaseInitService implements OnModuleInit {
+  private readonly logger = new Logger(DatabaseInitService.name);
+
+  constructor(private readonly database: DatabaseService) {}
+
+  async onModuleInit() {
+    await this.initializeDatabase();
+  }
+
+  private async initializeDatabase() {
+    this.logger.log('Initializing database tables...');
+
+    try {
+      // Enable UUID extension
+      await this.database.query(`
+        CREATE EXTENSION IF NOT EXISTS "uuid-ossp"
+      `);
+      this.logger.log('UUID extension enabled');
+
+      // Create users table
+      await this.database.query(`
+        CREATE TABLE IF NOT EXISTS users (
+          id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+          email       VARCHAR(255) UNIQUE NOT NULL,
+          password_hash VARCHAR(255) NOT NULL,
+          name        VARCHAR(255),
+          phone       VARCHAR(20),
+          avatar_url  VARCHAR(500),
+          role        VARCHAR(50) NOT NULL DEFAULT 'user',
+          two_factor_enabled BOOLEAN DEFAULT FALSE,
+          created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      this.logger.log('Users table created');
+
+      // Add new columns to users table if they don't exist (for existing databases)
+      try {
+        await this.database.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS phone VARCHAR(20)`);
+        await this.database.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url VARCHAR(500)`);
+        await this.database.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS two_factor_enabled BOOLEAN DEFAULT FALSE`);
+        await this.database.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW()`);
+      } catch (e) {
+        // Columns may already exist, ignore
+      }
+
+      // Create agents table
+      await this.database.query(`
+        CREATE TABLE IF NOT EXISTS agents (
+          id            UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+          user_id       UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          name          VARCHAR(255) NOT NULL,
+          description   TEXT,
+          purpose       TEXT,
+          system_prompt TEXT,
+          provider      VARCHAR(100) NOT NULL DEFAULT 'openrouter',
+          model_id      VARCHAR(255) NOT NULL,
+          config        JSONB NOT NULL DEFAULT '{}',
+          token         VARCHAR(255),
+          created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      this.logger.log('Agents table created');
+
+      // Create models table
+      await this.database.query(`
+        CREATE TABLE IF NOT EXISTS models (
+          id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+          name        VARCHAR(255) NOT NULL,
+          provider    VARCHAR(100) NOT NULL,
+          metadata    JSONB NOT NULL DEFAULT '{}',
+          created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE(name, provider)
+        )
+      `);
+      this.logger.log('Models table created');
+
+      // Create channels table
+      await this.database.query(`
+        CREATE TABLE IF NOT EXISTS channels (
+          id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+          name        VARCHAR(255) NOT NULL,
+          type        VARCHAR(100) NOT NULL,
+          config      JSONB NOT NULL DEFAULT '{}',
+          enabled     BOOLEAN NOT NULL DEFAULT true,
+          created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      this.logger.log('Channels table created');
+
+      // Create conversations table
+      await this.database.query(`
+        CREATE TABLE IF NOT EXISTS conversations (
+          id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+          agent_id    UUID NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+          channel_id  UUID NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+          external_id VARCHAR(255),
+          user_id     UUID NOT NULL REFERENCES users(id),
+          created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      this.logger.log('Conversations table created');
+
+      // Create messages table
+      await this.database.query(`
+        CREATE TABLE IF NOT EXISTS messages (
+          id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+          agent_id        UUID NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+          channel_id      UUID NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+          user_id         UUID NOT NULL REFERENCES users(id),
+          conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+          role            VARCHAR(50) NOT NULL DEFAULT 'assistant',
+          input_text      TEXT NOT NULL,
+          output_text     TEXT NOT NULL,
+          tokens_used     INTEGER,
+          latency_ms      INTEGER,
+          metadata        JSONB,
+          created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      this.logger.log('Messages table created');
+
+      // Create indexes
+      await this.database.query(`CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)`);
+      await this.database.query(`CREATE INDEX IF NOT EXISTS idx_agents_user_id ON agents(user_id)`);
+      await this.database.query(`CREATE INDEX IF NOT EXISTS idx_models_provider ON models(provider)`);
+      await this.database.query(`CREATE INDEX IF NOT EXISTS idx_conversations_agent_id ON conversations(agent_id)`);
+      await this.database.query(`CREATE INDEX IF NOT EXISTS idx_conversations_channel_id ON conversations(channel_id)`);
+      await this.database.query(`CREATE INDEX IF NOT EXISTS idx_conversations_user_id ON conversations(user_id)`);
+      await this.database.query(`CREATE INDEX IF NOT EXISTS idx_messages_conversation_id ON messages(conversation_id)`);
+      this.logger.log('Indexes created');
+
+      // Seed default data
+      await this.seedDefaultData();
+
+      this.logger.log('Database initialization completed successfully');
+    } catch (error) {
+      this.logger.error('Failed to initialize database', error);
+      throw error;
+    }
+  }
+
+  private async seedDefaultData() {
+    try {
+      // Seed default admin user (password: admin123)
+      await this.database.query(`
+        INSERT INTO users (id, email, password_hash, name, role) VALUES
+          ('a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', 'admin@novastack.com', '$2a$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewY5GyYIFcmC3N9u', 'Admin', 'admin')
+        ON CONFLICT DO NOTHING
+      `);
+
+      // Seed default test user (password: test123)
+      await this.database.query(`
+        INSERT INTO users (id, email, password_hash, name, role) VALUES
+          ('b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22', 'test@novastack.com', '$2a$12$KIXnP4T1z7z9Y1z9Y1z9Le5ZrG5Yz6TtxMQJqhN8/LewY5GyYIFcmC3N9u', 'Test User', 'user')
+        ON CONFLICT DO NOTHING
+      `);
+
+      // Seed demo agents
+      await this.database.query(`
+        INSERT INTO agents (id, user_id, name, description, purpose, system_prompt, provider, model_id, config) VALUES
+          ('c0eebc99-9c0b-4ef8-bb6d-6bb9bd380a33', 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', 'Customer Support Assistant', 'A helpful AI assistant for customer support', 'Customer Support', 'You are a helpful, friendly customer support assistant. Be polite, patient, and concise. Always try to understand the user''s issue and provide clear, actionable solutions.', 'openrouter', 'google/gemini-2.0-flash-001', '{"temperature": 0.7, "max_tokens": 1000}')
+        ON CONFLICT DO NOTHING
+      `);
+
+      await this.database.query(`
+        INSERT INTO agents (id, user_id, name, description, purpose, system_prompt, provider, model_id, config) VALUES
+          ('d0eebc99-9c0b-4ef8-bb6d-6bb9bd380a44', 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', 'General Chat Bot', 'A general purpose AI chatbot', 'General Chat', 'You are a friendly, helpful AI assistant. Engage in pleasant conversations and provide useful information on a wide range of topics.', 'openrouter', 'deepseek/deepseek-chat', '{"temperature": 0.8, "max_tokens": 1500}')
+        ON CONFLICT DO NOTHING
+      `);
+
+      // Seed default channels
+      await this.database.query(`
+        INSERT INTO channels (id, name, type, config, enabled) VALUES
+          (uuid_generate_v4(), 'Website Widget', 'website', '{"widgetId": "", "apiKey": ""}', true),
+          (uuid_generate_v4(), 'Telegram Bot', 'telegram', '{"botToken": "", "chatId": ""}', false)
+        ON CONFLICT DO NOTHING
+      `);
+
+      // Seed models
+      const models = [
+        { name: 'gpt-4o', provider: 'openai', metadata: '{"display_name": "GPT-4o", "context_window": 128000}' },
+        { name: 'gpt-4o-mini', provider: 'openai', metadata: '{"display_name": "GPT-4o Mini", "context_window": 128000}' },
+        { name: 'claude-3-5-sonnet-20241022', provider: 'anthropic', metadata: '{"display_name": "Claude 3.5 Sonnet", "context_window": 200000}' },
+        { name: 'gemini-1.5-pro', provider: 'gemini', metadata: '{"display_name": "Gemini 1.5 Pro", "context_window": 2000000}' },
+        { name: 'gemini-1.5-flash', provider: 'gemini', metadata: '{"display_name": "Gemini 1.5 Flash", "context_window": 1000000}' },
+        { name: 'google/gemini-2.0-flash-001', provider: 'openrouter', metadata: '{"display_name": "Gemini 2.0 Flash (Free)", "context_window": 1000000, "is_free": true}' },
+        { name: 'deepseek/deepseek-chat', provider: 'openrouter', metadata: '{"display_name": "DeepSeek Chat (Free)", "context_window": 64000, "is_free": true}' },
+        { name: 'deepseek/deepseek-coder', provider: 'openrouter', metadata: '{"display_name": "DeepSeek Coder (Free)", "context_window": 64000, "is_free": true}' },
+        { name: 'qwen/qwen-2.5-72b-instruct', provider: 'openrouter', metadata: '{"display_name": "Qwen 2.5 72B (Free)", "context_window": 32768, "is_free": true}' },
+        { name: 'step-3.5-flash', provider: 'openrouter', metadata: '{"display_name": "StepFun: Step 3.5 Flash (Free)", "context_window": 1000000, "is_free": true}' },
+        { name: 'nvidia/nemotron-3-1-super-4k', provider: 'openrouter', metadata: '{"display_name": "NVIDIA: Nemotron 3 Super (Free)", "context_window": 4000, "is_free": true}' },
+        { name: 'arcee-ai/trinity-large', provider: 'openrouter', metadata: '{"display_name": "Arcee AI: Trinity Large Preview (Free)", "context_window": 64000, "is_free": true}' },
+        { name: 'zhipu/glm-4.5-air', provider: 'openrouter', metadata: '{"display_name": "Z.ai: GLM 4.5 Air (Free)", "context_window": 32000, "is_free": true}' },
+      ];
+
+      for (const model of models) {
+        await this.database.query(
+          'INSERT INTO models (name, provider, metadata) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
+          [model.name, model.provider, model.metadata]
+        );
+      }
+
+      this.logger.log('Default data seeded successfully');
+    } catch (error) {
+      this.logger.warn('Failed to seed default data (may already exist)', error);
+    }
+  }
+}

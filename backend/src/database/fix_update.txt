@@ -1,0 +1,32 @@
+  async updateChannel(
+    id: string,
+    data: { name?: string; config?: Record<string, any>; enabled?: boolean },
+  ) {
+    const updates: string[] = [];
+    const values: any[] = [];
+    let paramIndex = 1;
+
+    if (data.name !== undefined) {
+      updates.push(`name = $${paramIndex++}`);
+      values.push(data.name);
+    }
+    if (data.config !== undefined) {
+      updates.push(`config = $${paramIndex++}`);
+      values.push(JSON.stringify(data.config));
+    }
+    if (data.enabled !== undefined) {
+      updates.push(`enabled = $${paramIndex++}`);
+      values.push(data.enabled);
+    }
+
+    if (updates.length === 0) {
+      return this.findChannelById(id);
+    }
+
+    values.push(id);
+    const result = await this.query(
+      `UPDATE channels SET ${updates.join(', ')} WHERE id = $${paramIndex} RETURNING *`,
+      values,
+    );
+    return result.rows[0];
+  }
