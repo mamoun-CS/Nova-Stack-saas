@@ -9,10 +9,16 @@ import { ChannelsModule } from './channels/channels.module';
 import { MessagingModule } from './messaging/messaging.module';
 import { ConversationsModule } from './conversations/conversations.module';
 import { DashboardModule } from './dashboard/dashboard.module';
+import { CacheModule } from './cache/cache.module';
+import { LoggingModule } from './logging/logging.module';
+import { HealthModule } from './health/health.module';
+import { MetricsModule } from './metrics/metrics.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    LoggingModule,
+    CacheModule,
     DatabaseModule,
     AuthModule,
     AgentsModule,
@@ -22,6 +28,8 @@ import { DashboardModule } from './dashboard/dashboard.module';
     MessagingModule,
     ConversationsModule,
     DashboardModule,
+    HealthModule,
+    MetricsModule,
   ],
 })
 export class AppModule {}

@@ -4,13 +4,20 @@ A modern Agent-as-a-Service platform built with NestJS (backend) and Next.js (fr
 
 ## 🚀 Features
 
-- **User Authentication**: JWT-based authentication with login/register
+- **User Authentication**: JWT-based authentication with refresh tokens
 - **AI Agents Management**: Create, configure, and manage AI agents
 - **Provider Integration**: Support for OpenAI, Anthropic, Gemini, and OpenRouter
 - **Channel Integration**: Connect agents to Telegram, websites, and more
 - **Real-time Messaging**: Chat with your AI agents
 - **Dashboard**: Visual analytics and overview
 - **Settings**: Profile and security management
+- **Email Verification**: User verification with email tokens
+- **Password Reset**: Secure password reset flow
+- **Request Caching**: Redis-based caching with custom decorators
+- **Error Tracking**: Sentry integration for error monitoring
+- **Testing**: Unit and E2E tests with Jest
+- **Production Monitoring**: Health checks, metrics, and structured logging
+- **API Documentation**: Swagger/OpenAPI documentation
 
 ## 📁 Project Structure
 
@@ -23,33 +30,36 @@ Nova stack SAAS V2/
 │       │   ├── strategies/ # Passport JWT strategy
 │       │   ├── decorators/ # Custom decorators (CurrentUser)
 │       │   ├── dto/        # Data transfer objects
-│       │   ├── auth.controller.ts
-│       │   ├── auth.service.ts
-│       │   ├── profile.controller.ts
-│       │   └── profile.service.ts
+│       │   ├── __tests__/  # Unit and E2E tests
+│       │   └── ...
 │       ├── agents/         # AI Agents management
 │       ├── channels/       # Channel integrations
 │       ├── conversations/  # Chat conversations
-│       ├── dashboard/     # Dashboard analytics
-│       ├── database/      # Database service & init
-│       ├── messaging/     # Messaging service
-│       ├── models/        # AI models management
-│       └── providers/     # AI provider integrations
+│       ├── dashboard/      # Dashboard analytics
+│       ├── database/        # Database service & init
+│       ├── messaging/      # Messaging service
+│       ├── models/         # AI models management
+│       ├── providers/      # AI provider integrations
+│       ├── cache/          # Redis caching
+│       ├── email/          # Email service
+│       ├── logging/        # Winston logging
+│       ├── health/         # Health checks
+│       ├── metrics/        # Metrics collection
+│       ├── common/         # Shared filters, pipes
+│       └── test/           # Test utilities
 │
 ├── frontend/               # Next.js frontend
 │   └── app/
-│       ├── (auth)/        # Auth pages (login, register)
-│       │   ├── login/
-│       │   └── register/
-│       └── dashboard/     # Protected dashboard pages
+│       ├── (auth)/         # Auth pages (login, register, forgot-password, reset-password)
+│       └── dashboard/      # Protected dashboard pages
 │           ├── page.tsx           # Main dashboard
-│           ├── agents/           # Agents management
-│           ├── settings/         # Account settings
-│           ├── test-chat/       # Chat testing
-│           └── integrations/     # Channel integrations
+│           ├── agents/            # Agents management
+│           ├── settings/          # Account settings
+│           ├── test-chat/         # Chat testing
+│           └── integrations/      # Channel integrations
 │
 ├── database/
-│   └── init.sql           # Database schema
+│   └── migrations/         # Database migrations
 │
 └── .env                   # Environment configuration
 ```
@@ -61,7 +71,13 @@ Nova stack SAAS V2/
 - **Passport.js** - Authentication middleware
 - **JWT** - JSON Web Tokens for auth
 - **PostgreSQL** - Database (via pg)
+- **Redis** - Caching layer
 - **bcryptjs** - Password hashing
+- **Winston** - Structured logging
+- **Bull** - Queue processing
+- **Nodemailer** - Email sending
+- **Sentry** - Error tracking
+- **Jest** - Testing framework
 - **Swagger** - API documentation
 
 ### Frontend
@@ -70,12 +86,14 @@ Nova stack SAAS V2/
 - **Tailwind CSS** - Styling
 - **Axios** - HTTP client
 - **Lucide React** - Icons
+- **Sentry** - Error tracking
 
 ## ⚙️ Setup & Installation
 
 ### Prerequisites
 - Node.js 18+
 - PostgreSQL 14+
+- Redis (optional, for caching)
 - npm or yarn
 
 ### Environment Variables
@@ -89,11 +107,25 @@ DATABASE_URL="postgresql://postgres:password@localhost:5432/novastack"
 # JWT
 JWT_SECRET="your-secret-key"
 JWT_EXPIRES_IN="7d"
+REFRESH_TOKEN_EXPIRES_IN="30d"
 
 # Backend
 PORT=3001
 NODE_ENV=development
 FRONTEND_URL="http://localhost:3000"
+
+# Redis (optional)
+REDIS_HOST=localhost
+REDIS_PORT=6379
+
+# Email (optional)
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=your-email@gmail.com
+SMTP_PASS=your-app-password
+
+# Sentry (optional)
+SENTRY_DSN="https://xxx@sentry.io/xxx"
 
 # AI Providers (optional)
 OPENROUTER_API_KEY="your-key"
@@ -106,6 +138,7 @@ Create `frontend/.env.local`:
 
 ```env
 NEXT_PUBLIC_API_URL=http://localhost:3001/api
+NEXT_PUBLIC_SENTRY_DSN="https://xxx@sentry.io/xxx"
 ```
 
 ### Installation
@@ -138,11 +171,11 @@ The application will be available at:
 ## 🔐 Authentication Flow
 
 1. **Login/Register**: User submits credentials to `/api/auth/login` or `/api/auth/register`
-2. **Token Generation**: Backend creates JWT with user `sub` (id), `email`, and `role`
-3. **Token Storage**: Frontend stores token in localStorage (`nova_token`)
+2. **Token Generation**: Backend creates JWT access token + refresh token
+3. **Token Storage**: Frontend stores tokens in localStorage (`nova_token`, `nova_refresh_token`)
 4. **Protected Requests**: Frontend adds `Authorization: Bearer <token>` header
 5. **Token Validation**: Backend's JWT Strategy validates token and fetches user from database
-6. **Route Access**: `@CurrentUser()` decorator provides the full user object to controllers
+6. **Token Refresh**: Use `/api/auth/refresh` with refresh token to get new access token
 
 **Important**: The JWT Strategy returns the full user object from the database (with `id`, `email`, `name`, etc.), NOT the JWT payload. When using `@CurrentUser()`, use `user.id` instead of `user.sub`.
 
@@ -153,6 +186,12 @@ The application will be available at:
 |--------|----------|-------------|
 | POST | `/api/auth/register` | Register new user |
 | POST | `/api/auth/login` | Login user |
+| POST | `/api/auth/refresh` | Refresh access token |
+| POST | `/api/auth/logout` | Logout and revoke refresh token |
+| POST | `/api/auth/verify-email` | Verify email with token |
+| POST | `/api/auth/resend-verification` | Resend verification email |
+| POST | `/api/auth/forgot-password` | Request password reset |
+| POST | `/api/auth/reset-password` | Reset password with token |
 
 ### Profile
 | Method | Endpoint | Description |
@@ -170,6 +209,7 @@ The application will be available at:
 | GET | `/api/agents/:id` | Get agent |
 | PATCH | `/api/agents/:id` | Update agent |
 | DELETE | `/api/agents/:id` | Delete agent |
+| POST | `/api/agents/:id/generate-token` | Generate agent API token |
 
 ### Providers & Models
 | Method | Endpoint | Description |
@@ -183,12 +223,14 @@ The application will be available at:
 | GET | `/api/channels` | List channels |
 | POST | `/api/channels` | Create channel |
 | PATCH | `/api/channels/:id` | Update channel |
+| PATCH | `/api/channels/:id/toggle` | Toggle channel |
 | DELETE | `/api/channels/:id` | Delete channel |
 
 ### Messaging
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | POST | `/api/messaging/send` | Send message to agent |
+| GET | `/api/messaging/conversations/:conversationId` | Get conversation messages |
 
 ### Conversations
 | Method | Endpoint | Description |
@@ -202,150 +244,115 @@ The application will be available at:
 |--------|----------|-------------|
 | GET | `/api/dashboard/overview` | Get dashboard stats |
 
-## 🔧 Key Components
+### Health & Metrics (Public)
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/health` | Overall health status |
+| GET | `/api/health/db` | Database health |
+| GET | `/api/health/redis` | Redis health |
+| GET | `/api/health/ready` | Readiness check |
+| GET | `/api/metrics` | Application metrics |
+| GET | `/api/metrics/summary` | Metrics summary |
+| POST | `/api/metrics/reset` | Reset metrics |
 
-### Backend - JWT Strategy (`backend/src/auth/strategies/jwt.strategy.ts`)
+## 🏗️ Architecture
 
-Validates JWT tokens and loads user from database.
-
-```typescript
-async validate(payload: { sub: string; email: string; role: string }) {
-  const user = await this.authService.validateUser(payload.sub);
-  if (!user) {
-    throw new UnauthorizedException('User not found');
-  }
-  return user; // Full user object with id, email, name, etc.
-}
+### Request Flow
+```
+Client → JWT Auth Guard → Controller → Service → Database
+                                    ↓
+                               Cache (Redis)
 ```
 
-### Backend - CurrentUser Decorator (`backend/src/auth/decorators/current-user.decorator.ts`)
+### Caching
+The application uses Redis for caching with custom decorators:
+- `@CacheKey('unique-key')` - Set cache key
+- `@CacheTTL(60)` - Set TTL in seconds
 
-Extracts user from request for use in controllers.
+### Error Handling
+- Global HTTP Exception Filter
+- Validation Pipe for DTOs
+- Sentry integration for error tracking
 
-```typescript
-export const CurrentUser = createParamDecorator(
-  (data: string | undefined, ctx: ExecutionContext) => {
-    const request = ctx.switchToHttp().getRequest();
-    const user = request.user;
-    return data ? user?.[data] : user;
-  },
-);
+### Logging
+- Winston structured logging
+- Daily log rotation
+- JSON format in production
+- Slow request detection (>3s)
+
+## 🧪 Testing
+
+### Backend Tests
+```bash
+# Run unit tests
+npm run test
+
+# Run e2e tests
+npm run test:e2e
+
+# Run tests with coverage
+npm run test:cov
 ```
 
-### Backend - JwtAuthGuard (`backend/src/auth/guards/jwt-auth.guard.ts`)
+### Frontend Tests
+```bash
+# Run tests
+npm test
 
-Protects routes requiring authentication.
-
-### Frontend - API Interceptor (`frontend/lib/api.ts`)
-
-Automatically adds JWT token to requests.
-
-```typescript
-api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('nova_token');
-  if (token) {
-    config.headers['Authorization'] = `Bearer ${token}`;
-  }
-  return config;
-});
+# Run tests in watch mode
+npm test -- --watch
 ```
 
-### Frontend - Auth Module (`frontend/lib/auth.ts`)
+## 🚀 Deployment
 
-Handles auth state in localStorage.
+### Production Build
 
-### Frontend - Dashboard Layout (`frontend/app/dashboard/layout.tsx`)
+```bash
+# Backend
+cd backend
+npm run build
 
-Protects dashboard routes, redirects to login if no token.
-
-## Database Schema
-
-### Users
-```sql
-CREATE TABLE users (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  email VARCHAR(255) UNIQUE NOT NULL,
-  password_hash VARCHAR(255) NOT NULL,
-  name VARCHAR(255),
-  phone VARCHAR(50),
-  avatar_url TEXT,
-  role VARCHAR(50) DEFAULT 'user',
-  two_factor_enabled BOOLEAN DEFAULT FALSE,
-  created_at TIMESTAMP DEFAULT NOW(),
-  updated_at TIMESTAMP DEFAULT NOW()
-);
+# Frontend
+cd frontend
+npm run build
 ```
 
-### Agents
-```sql
-CREATE TABLE agents (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id UUID REFERENCES users(id) ON DELETE CASCADE,
-  name VARCHAR(255) NOT NULL,
-  description TEXT,
-  provider VARCHAR(100) NOT NULL,
-  model VARCHAR(100) NOT NULL,
-  instructions TEXT,
-  status VARCHAR(50) DEFAULT 'DRAFT',
-  api_key TEXT,
-  created_at TIMESTAMP DEFAULT NOW(),
-  updated_at TIMESTAMP DEFAULT NOW()
-);
-```
+### Docker (Optional)
 
-### Providers & Models
-```sql
-CREATE TABLE providers (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  name VARCHAR(100) UNIQUE NOT NULL,
-  display_name VARCHAR(100) NOT NULL,
-  api_key_required BOOLEAN DEFAULT TRUE,
-  created_at TIMESTAMP DEFAULT NOW()
-);
-
-CREATE TABLE models (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  provider_id UUID REFERENCES providers(id) ON DELETE CASCADE,
-  name VARCHAR(100) NOT NULL,
-  display_name VARCHAR(100) NOT NULL,
-  created_at TIMESTAMP DEFAULT NOW()
-);
-```
-
-### Channels
-```sql
-CREATE TABLE channels (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id UUID REFERENCES users(id) ON DELETE CASCADE,
-  agent_id UUID REFERENCES agents(id) ON DELETE SET NULL,
-  type VARCHAR(50) NOT NULL,
-  name VARCHAR(255) NOT NULL,
-  config JSONB,
-  enabled BOOLEAN DEFAULT TRUE,
-  created_at TIMESTAMP DEFAULT NOW(),
-  updated_at TIMESTAMP DEFAULT NOW()
-);
-```
-
-### Conversations & Messages
-```sql
-CREATE TABLE conversations (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id UUID REFERENCES users(id) ON DELETE CASCADE,
-  agent_id UUID REFERENCES agents(id) ON DELETE SET NULL,
-  channel_id UUID REFERENCES channels(id) ON DELETE SET NULL,
-  title VARCHAR(255),
-  created_at TIMESTAMP DEFAULT NOW(),
-  updated_at TIMESTAMP DEFAULT NOW()
-);
-
-CREATE TABLE messages (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  conversation_id UUID REFERENCES conversations(id) ON DELETE CASCADE,
-  role VARCHAR(20) NOT NULL,
-  content TEXT NOT NULL,
-  created_at TIMESTAMP DEFAULT NOW()
-);
+Create `docker-compose.yml`:
+```yaml
+version: '3.8'
+services:
+  postgres:
+    image: postgres:14
+    environment:
+      POSTGRES_DB: novastack
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+    ports:
+      - "5432:5432"
+  
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+  
+  backend:
+    build: ./backend
+    ports:
+      - "3001:3001"
+    environment:
+      DATABASE_URL: postgresql://postgres:password@postgres:5432/novastack
+    depends_on:
+      - postgres
+      - redis
+  
+  frontend:
+    build: ./frontend
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:3001/api
 ```
 
 ## 🐛 Debugging

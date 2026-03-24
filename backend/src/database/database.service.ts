@@ -524,4 +524,226 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     );
     return result.rows[0];
   }
+
+  // ==================== Refresh Token Methods ====================
+
+  /**
+   * Create a new refresh token for a user
+   */
+  async createRefreshToken(userId: string, token: string, expiresAt: Date) {
+    const result = await this.query(
+      `INSERT INTO refresh_tokens (user_id, token, expires_at)
+       VALUES ($1, $2, $3)
+       RETURNING id, user_id, token, expires_at, revoked, created_at`,
+      [userId, token, expiresAt],
+    );
+    return result.rows[0];
+  }
+
+  /**
+   * Find a valid (non-revoked, not expired) refresh token
+   */
+  async findValidRefreshToken(token: string) {
+    const result = await this.query(
+      `SELECT id, user_id, token, expires_at, revoked, created_at
+       FROM refresh_tokens
+       WHERE token = $1 AND revoked = false AND expires_at > NOW()`,
+      [token],
+    );
+    return result.rows[0] || null;
+  }
+
+  /**
+   * Find refresh token by token string (doesn't check validity)
+   */
+  async findRefreshTokenByToken(token: string) {
+    const result = await this.query(
+      `SELECT id, user_id, token, expires_at, revoked, created_at
+       FROM refresh_tokens
+       WHERE token = $1`,
+      [token],
+    );
+    return result.rows[0] || null;
+  }
+
+  /**
+   * Revoke a refresh token (for logout or token rotation)
+   */
+  async revokeRefreshToken(token: string) {
+    const result = await this.query(
+      `UPDATE refresh_tokens
+       SET revoked = true
+       WHERE token = $1
+       RETURNING id`,
+      [token],
+    );
+    return result.rows[0];
+  }
+
+  /**
+   * Revoke all refresh tokens for a user (for complete logout)
+   */
+  async revokeAllUserRefreshTokens(userId: string) {
+    const result = await this.query(
+      `UPDATE refresh_tokens
+       SET revoked = true
+       WHERE user_id = $1 AND revoked = false
+       RETURNING id`,
+      [userId],
+    );
+    return result.rows;
+  }
+
+  /**
+   * Clean up expired refresh tokens (can be called periodically)
+   */
+  async cleanupExpiredRefreshTokens() {
+    const result = await this.query(
+      `DELETE FROM refresh_tokens
+       WHERE expires_at < NOW() AND revoked = true
+       RETURNING id`,
+    );
+    return result.rows;
+  }
+
+  // ==================== Email Verification Methods ====================
+
+  /**
+   * Create a new email verification token
+   */
+  async createEmailVerification(userId: string, token: string) {
+    const result = await this.query(
+      `INSERT INTO email_verifications (user_id, token)
+       VALUES ($1, $2)
+       RETURNING id, user_id, token, created_at, expires_at`,
+      [userId, token],
+    );
+    return result.rows[0];
+  }
+
+  /**
+   * Find a valid (non-used, not expired) email verification token
+   */
+  async findValidEmailVerification(token: string) {
+    const result = await this.query(
+      `SELECT id, user_id, token, created_at, expires_at
+       FROM email_verifications
+       WHERE token = $1 AND used = false AND expires_at > NOW()`,
+      [token],
+    );
+    return result.rows[0] || null;
+  }
+
+  /**
+   * Mark an email verification token as used
+   */
+  async markEmailVerificationUsed(id: string) {
+    const result = await this.query(
+      `UPDATE email_verifications
+       SET used = true
+       WHERE id = $1
+       RETURNING id, user_id, token`,
+      [id],
+    );
+    return result.rows[0];
+  }
+
+  /**
+   * Find existing verification token for a user (to resend)
+   */
+  async findActiveEmailVerification(userId: string) {
+    const result = await this.query(
+      `SELECT id, user_id, token, created_at, expires_at
+       FROM email_verifications
+       WHERE user_id = $1 AND used = false AND expires_at > NOW()
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [userId],
+    );
+    return result.rows[0] || null;
+  }
+
+  // ==================== Password Reset Methods ====================
+
+  /**
+   * Create a new password reset token
+   */
+  async createPasswordReset(userId: string, token: string) {
+    const result = await this.query(
+      `INSERT INTO password_resets (user_id, token)
+       VALUES ($1, $2)
+       RETURNING id, user_id, token, created_at, expires_at`,
+      [userId, token],
+    );
+    return result.rows[0];
+  }
+
+  /**
+   * Find a valid (non-used, not expired) password reset token
+   */
+  async findValidPasswordReset(token: string) {
+    const result = await this.query(
+      `SELECT id, user_id, token, created_at, expires_at
+       FROM password_resets
+       WHERE token = $1 AND used = false AND expires_at > NOW()`,
+      [token],
+    );
+    return result.rows[0] || null;
+  }
+
+  /**
+   * Mark a password reset token as used
+   */
+  async markPasswordResetUsed(id: string) {
+    const result = await this.query(
+      `UPDATE password_resets
+       SET used = true
+       WHERE id = $1
+       RETURNING id, user_id, token`,
+      [id],
+    );
+    return result.rows[0];
+  }
+
+  /**
+   * Find existing password reset token for a user
+   */
+  async findActivePasswordReset(userId: string) {
+    const result = await this.query(
+      `SELECT id, user_id, token, created_at, expires_at
+       FROM password_resets
+       WHERE user_id = $1 AND used = false AND expires_at > NOW()
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [userId],
+    );
+    return result.rows[0] || null;
+  }
+
+  /**
+   * Get user by ID with email verification status (for resending verification)
+   */
+  async findUserWithVerificationStatus(userId: string) {
+    const result = await this.query(
+      `SELECT id, email, name, email_verified, created_at 
+       FROM users 
+       WHERE id = $1`,
+      [userId],
+    );
+    return result.rows[0] || null;
+  }
+
+  /**
+   * Mark user email as verified
+   */
+  async markUserEmailVerified(userId: string) {
+    const result = await this.query(
+      `UPDATE users 
+       SET email_verified = true, updated_at = NOW() 
+       WHERE id = $1 
+       RETURNING id, email, name, email_verified`,
+      [userId],
+    );
+    return result.rows[0];
+  }
 }

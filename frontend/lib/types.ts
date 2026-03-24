@@ -13,7 +13,18 @@ export interface User {
 
 export interface AuthResponse {
   token: string;
+  refreshToken: string;
   user: User;
+}
+
+export interface RefreshTokenResponse {
+  accessToken: string;
+  refreshToken: string;
+  user: {
+    id: string;
+    email: string;
+    role: string;
+  };
 }
 
 export interface LoginDto {
@@ -25,6 +36,10 @@ export interface RegisterDto {
   email: string;
   password: string;
   name: string;
+}
+
+export interface RefreshTokenDto {
+  refreshToken: string;
 }
 
 export interface UpdateProfileDto {

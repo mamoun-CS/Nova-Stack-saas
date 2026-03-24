@@ -3,6 +3,7 @@
 import { User } from './types';
 
 const TOKEN_KEY = 'nova_token';
+const REFRESH_TOKEN_KEY = 'nova_refresh_token';
 const USER_KEY = 'nova_user';
 
 export const auth = {
@@ -19,6 +20,21 @@ export const auth = {
   removeToken: (): void => {
     if (typeof window === 'undefined') return;
     localStorage.removeItem(TOKEN_KEY);
+  },
+
+  getRefreshToken: (): string | null => {
+    if (typeof window === 'undefined') return null;
+    return localStorage.getItem(REFRESH_TOKEN_KEY);
+  },
+
+  setRefreshToken: (token: string): void => {
+    if (typeof window === 'undefined') return;
+    localStorage.setItem(REFRESH_TOKEN_KEY, token);
+  },
+
+  removeRefreshToken: (): void => {
+    if (typeof window === 'undefined') return;
+    localStorage.removeItem(REFRESH_TOKEN_KEY);
   },
 
   getUser: (): User | null => {
@@ -48,17 +64,20 @@ export const auth = {
 
   logout: (): void => {
     auth.removeToken();
+    auth.removeRefreshToken();
     auth.removeUser();
     if (typeof window !== 'undefined') {
       window.location.href = '/login';
     }
   },
 
-  login: (token: string, user: User): void => {
-    console.log('[auth.login] Storing token, length:', token.length);
+  login: (token: string, refreshToken: string, user: User): void => {
+    console.log('[auth.login] Storing access token, length:', token.length);
     console.log('[auth.login] Token preview:', token.substring(0, 20) + '...');
+    console.log('[auth.login] Storing refresh token, length:', refreshToken.length);
     console.log('[auth.login] Token full:', token);
     auth.setToken(token);
+    auth.setRefreshToken(refreshToken);
     auth.setUser(user);
     
     // Verify storage
@@ -68,6 +87,13 @@ export const auth = {
     if (storedToken) {
       console.log('[auth.login] Stored token value:', storedToken.substring(0, 20) + '...');
     }
+  },
+
+  // Update both tokens at once (used during token refresh)
+  updateTokens: (token: string, refreshToken: string): void => {
+    console.log('[auth.updateTokens] Updating tokens');
+    auth.setToken(token);
+    auth.setRefreshToken(refreshToken);
   },
 };
 

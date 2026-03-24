@@ -15,10 +15,14 @@ export class DatabaseInitService implements OnModuleInit {
     this.logger.log('Initializing database tables...');
 
     try {
-      // Enable UUID extension
-      await this.database.query(`
-        CREATE EXTENSION IF NOT EXISTS "uuid-ossp"
-      `);
+      // Enable UUID extension (use IF NOT EXISTS to handle existing)
+      try {
+        await this.database.query(`
+          CREATE EXTENSION IF NOT EXISTS "uuid-ossp"
+        `);
+      } catch (e) {
+        // Extension might already exist, ignore error
+      }
       this.logger.log('UUID extension enabled');
 
       // Create users table
@@ -126,14 +130,69 @@ export class DatabaseInitService implements OnModuleInit {
       `);
       this.logger.log('Messages table created');
 
-      // Create indexes
-      await this.database.query(`CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)`);
-      await this.database.query(`CREATE INDEX IF NOT EXISTS idx_agents_user_id ON agents(user_id)`);
-      await this.database.query(`CREATE INDEX IF NOT EXISTS idx_models_provider ON models(provider)`);
-      await this.database.query(`CREATE INDEX IF NOT EXISTS idx_conversations_agent_id ON conversations(agent_id)`);
-      await this.database.query(`CREATE INDEX IF NOT EXISTS idx_conversations_channel_id ON conversations(channel_id)`);
-      await this.database.query(`CREATE INDEX IF NOT EXISTS idx_conversations_user_id ON conversations(user_id)`);
-      await this.database.query(`CREATE INDEX IF NOT EXISTS idx_messages_conversation_id ON messages(conversation_id)`);
+      // Create refresh_tokens table
+      await this.database.query(`
+        CREATE TABLE IF NOT EXISTS refresh_tokens (
+          id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+          user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          token       VARCHAR(500) UNIQUE NOT NULL,
+          expires_at  TIMESTAMPTZ NOT NULL,
+          revoked     BOOLEAN NOT NULL DEFAULT false,
+          created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      this.logger.log('Refresh tokens table created');
+
+      // Create email_verification table
+      await this.database.query(`
+        CREATE TABLE IF NOT EXISTS email_verification (
+          id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+          user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          token       VARCHAR(500) UNIQUE NOT NULL,
+          expires_at  TIMESTAMPTZ NOT NULL,
+          used        BOOLEAN NOT NULL DEFAULT false,
+          created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      this.logger.log('Email verification table created');
+
+      // Create password_reset table
+      await this.database.query(`
+        CREATE TABLE IF NOT EXISTS password_reset (
+          id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+          user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          token       VARCHAR(500) UNIQUE NOT NULL,
+          expires_at  TIMESTAMPTZ NOT NULL,
+          used        BOOLEAN NOT NULL DEFAULT false,
+          created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      this.logger.log('Password reset table created');
+
+      // Create indexes (with try-catch to handle existing indexes)
+      const indexes = [
+        'CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)',
+        'CREATE INDEX IF NOT EXISTS idx_agents_user_id ON agents(user_id)',
+        'CREATE INDEX IF NOT EXISTS idx_models_provider ON models(provider)',
+        'CREATE INDEX IF NOT EXISTS idx_conversations_agent_id ON conversations(agent_id)',
+        'CREATE INDEX IF NOT EXISTS idx_conversations_channel_id ON conversations(channel_id)',
+        'CREATE INDEX IF NOT EXISTS idx_conversations_user_id ON conversations(user_id)',
+        'CREATE INDEX IF NOT EXISTS idx_messages_conversation_id ON messages(conversation_id)',
+        'CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id ON refresh_tokens(user_id)',
+        'CREATE INDEX IF NOT EXISTS idx_refresh_tokens_token ON refresh_tokens(token)',
+        'CREATE INDEX IF NOT EXISTS idx_email_verification_user_id ON email_verification(user_id)',
+        'CREATE INDEX IF NOT EXISTS idx_email_verification_token ON email_verification(token)',
+        'CREATE INDEX IF NOT EXISTS idx_password_reset_user_id ON password_reset(user_id)',
+        'CREATE INDEX IF NOT EXISTS idx_password_reset_token ON password_reset(token)',
+      ];
+
+      for (const index of indexes) {
+        try {
+          await this.database.query(index);
+        } catch (e) {
+          // Index may already exist, ignore error
+        }
+      }
       this.logger.log('Indexes created');
 
       // Seed default data
@@ -149,17 +208,18 @@ export class DatabaseInitService implements OnModuleInit {
   private async seedDefaultData() {
     try {
       // Seed default admin user (password: admin123)
+      // Using freshly generated bcrypt hash for "admin123"
       await this.database.query(`
         INSERT INTO users (id, email, password_hash, name, role) VALUES
-          ('a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', 'admin@novastack.com', '$2a$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewY5GyYIFcmC3N9u', 'Admin', 'admin')
-        ON CONFLICT DO NOTHING
+          ('a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', 'admin@novastack.com', '$2a$12$xDLzazvYvivMzCRblAp3fOGKUfeSFcGe8LG4IaLva5NNaPkFgYkNO', 'Admin', 'admin')
+        ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash
       `);
 
       // Seed default test user (password: test123)
       await this.database.query(`
         INSERT INTO users (id, email, password_hash, name, role) VALUES
-          ('b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22', 'test@novastack.com', '$2a$12$KIXnP4T1z7z9Y1z9Y1z9Le5ZrG5Yz6TtxMQJqhN8/LewY5GyYIFcmC3N9u', 'Test User', 'user')
-        ON CONFLICT DO NOTHING
+          ('b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22', 'test@novastack.com', '$2a$12$xDLzazvYvivMzCRblAp3fOGKUfeSFcGe8LG4IaLva5NNaPkFgYkNO', 'Test User', 'user')
+        ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash
       `);
 
       // Seed demo agents

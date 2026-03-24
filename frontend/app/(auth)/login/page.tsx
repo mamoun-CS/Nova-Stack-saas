@@ -28,7 +28,8 @@ export default function LoginPage() {
       const response = await authApi.login({ email, password });
       console.log('[Login] Login response received, token present:', !!response.token);
       console.log('[Login] Token length:', response.token?.length);
-      auth.login(response.token, response.user);
+      console.log('[Login] Refresh token present:', !!response.refreshToken);
+      auth.login(response.token, response.refreshToken, response.user);
       console.log('[Login] Calling window.location.href to /dashboard');
       // Use window.location for full page reload to ensure auth state is properly initialized
       window.location.href = "/dashboard";
@@ -67,7 +68,12 @@ export default function LoginPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="password">Password</Label>
+              <div className="flex items-center justify-between">
+                <Label htmlFor="password">Password</Label>
+                <Link href="/forgot-password" className="text-xs text-primary hover:underline">
+                  Forgot password?
+                </Link>
+              </div>
               <Input
                 id="password"
                 type="password"

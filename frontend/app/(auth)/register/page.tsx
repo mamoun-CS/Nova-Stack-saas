@@ -33,7 +33,7 @@ export default function RegisterPage() {
 
     try {
       const response = await authApi.register({ email, password, name });
-      auth.login(response.token, response.user);
+      auth.login(response.token, response.refreshToken, response.user);
       // Use window.location for full page reload to ensure auth state is properly initialized
       window.location.href = "/dashboard";
     } catch (err: any) {
