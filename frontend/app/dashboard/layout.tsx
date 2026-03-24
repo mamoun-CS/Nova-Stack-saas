@@ -9,15 +9,21 @@ import {
   Plug, 
   LogOut,
   LayoutDashboard,
-  Settings
+  Settings,
+  CreditCard,
+  Webhook,
+  Key
 } from "lucide-react";
-import { auth } from "@/lib/auth";
+import { auth } from "/lib/auth";
 
 const navigation = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { name: "Agents", href: "/dashboard/agents", icon: Bot },
   { name: "Test Chat", href: "/dashboard/test-chat", icon: MessageSquare },
   { name: "Integrations", href: "/dashboard/integrations", icon: Plug },
+  { name: "Billing", href: "/dashboard/billing", icon: CreditCard },
+  { name: "Webhooks", href: "/dashboard/webhooks", icon: Webhook },
+  { name: "API Keys", href: "/dashboard/api-keys", icon: Key },
   { name: "Settings", href: "/dashboard/settings", icon: Settings },
 ];
 

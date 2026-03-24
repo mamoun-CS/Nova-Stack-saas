@@ -13,6 +13,13 @@ import { CacheModule } from './cache/cache.module';
 import { LoggingModule } from './logging/logging.module';
 import { HealthModule } from './health/health.module';
 import { MetricsModule } from './metrics/metrics.module';
+import { BillingModule } from './billing/billing.module';
+import { WebhooksModule } from './webhooks/webhooks.module';
+import { ApiKeysModule } from './api-keys/api-keys.module';
+import { AnalyticsModule } from './analytics/analytics.module';
+import { ChatModule } from './chat/chat.module';
+import { TwoFactorAuthModule } from './two-factor-auth/two-factor-auth.module';
+import { AuditLogsModule } from './audit-logs/audit-logs.module';
 
 @Module({
   imports: [
@@ -30,6 +37,13 @@ import { MetricsModule } from './metrics/metrics.module';
     DashboardModule,
     HealthModule,
     MetricsModule,
+    BillingModule,
+    WebhooksModule,
+    ApiKeysModule,
+    AnalyticsModule,
+    ChatModule,
+    TwoFactorAuthModule,
+    AuditLogsModule,
   ],
 })
 export class AppModule {}

@@ -382,4 +382,236 @@ export const messagingApi = {
   },
 };
 
+// API Keys Types
+export interface ApiKey {
+  id: string;
+  name: string;
+  prefix: string;
+  permissions: string[];
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+  createdAt: string;
+}
+
+export interface CreateApiKeyDto {
+  name: string;
+  permissions: string[];
+  expiresAt?: string;
+}
+
+export interface UpdateApiKeyDto {
+  name?: string;
+  permissions?: string[];
+}
+
+export const apiKeysApi = {
+  getAll: async (): Promise<ApiKey[]> => {
+    const response = await api.get<ApiKey[]>('/api-keys');
+    return response.data;
+  },
+
+  getById: async (id: string): Promise<ApiKey> => {
+    const response = await api.get<ApiKey>(`/api-keys/${id}`);
+    return response.data;
+  },
+
+  create: async (data: CreateApiKeyDto): Promise<{ key: string; apiKey: ApiKey }> => {
+    const response = await api.post<{ key: string; apiKey: ApiKey }>('/api-keys', data);
+    return response.data;
+  },
+
+  update: async (id: string, data: UpdateApiKeyDto): Promise<ApiKey> => {
+    const response = await api.patch<ApiKey>(`/api-keys/${id}`, data);
+    return response.data;
+  },
+
+  delete: async (id: string): Promise<void> => {
+    await api.delete(`/api-keys/${id}`);
+  },
+
+  getPermissions: async (): Promise<string[]> => {
+    const response = await api.get<string[]>('/api-keys/permissions/list');
+    return response.data;
+  },
+};
+
+// Webhooks Types
+export interface Webhook {
+  id: string;
+  url: string;
+  events: string[];
+  secret: string;
+  active: boolean;
+  createdAt: string;
+  lastTriggeredAt: string | null;
+}
+
+export interface CreateWebhookDto {
+  url: string;
+  events: string[];
+}
+
+export interface UpdateWebhookDto {
+  url?: string;
+  events?: string[];
+  active?: boolean;
+}
+
+export const webhooksApi = {
+  getAll: async (): Promise<Webhook[]> => {
+    const response = await api.get<Webhook[]>('/webhooks');
+    return response.data;
+  },
+
+  create: async (data: CreateWebhookDto): Promise<Webhook> => {
+    const response = await api.post<Webhook>('/webhooks', data);
+    return response.data;
+  },
+
+  update: async (id: string, data: UpdateWebhookDto): Promise<Webhook> => {
+    const response = await api.patch<Webhook>(`/webhooks/${id}`, data);
+    return response.data;
+  },
+
+  delete: async (id: string): Promise<void> => {
+    await api.delete(`/webhooks/${id}`);
+  },
+
+  test: async (id: string): Promise<{ message: string }> => {
+    const response = await api.post<{ message: string }>(`/webhooks/${id}/test`);
+    return response.data;
+  },
+};
+
+// Billing Types
+export interface Plan {
+  id: string;
+  name: string;
+  price: number;
+  interval: string;
+  features: Record<string, any>;
+  limits: Record<string, any>;
+}
+
+export interface Subscription {
+  id: string;
+  planId: string;
+  status: string;
+  currentPeriodStart: string;
+  currentPeriodEnd: string;
+  cancelAtPeriodEnd: boolean;
+}
+
+export interface Invoice {
+  id: string;
+  stripeInvoiceId: string;
+  amount: number;
+  status: string;
+  pdfUrl: string;
+  createdAt: string;
+}
+
+export interface Usage {
+  agentId: string;
+  date: string;
+  messagesCount: number;
+  tokensUsed: number;
+}
+
+export const billingApi = {
+  getPlans: async (): Promise<Plan[]> => {
+    const response = await api.get<Plan[]>('/billing/plans');
+    return response.data;
+  },
+
+  getSubscription: async (): Promise<Subscription | null> => {
+    const response = await api.get<Subscription | null>('/billing/subscription');
+    return response.data;
+  },
+
+  createCheckoutSession: async (priceId: string): Promise<{ sessionId: string; url: string }> => {
+    const response = await api.post<{ sessionId: string; url: string }>('/billing/create-checkout-session', { priceId });
+    return response.data;
+  },
+
+  createPortalSession: async (): Promise<{ url: string }> => {
+    const response = await api.post<{ url: string }>('/billing/create-portal-session');
+    return response.data;
+  },
+
+  cancelSubscription: async (): Promise<{ message: string }> => {
+    const response = await api.post<{ message: string }>('/billing/cancel-subscription');
+    return response.data;
+  },
+
+  getInvoices: async (): Promise<Invoice[]> => {
+    const response = await api.get<Invoice[]>('/billing/invoices');
+    return response.data;
+  },
+
+  getUsage: async (): Promise<Usage[]> => {
+    const response = await api.get<Usage[]>('/billing/usage');
+    return response.data;
+  },
+
+  getLimits: async (type: string): Promise<Record<string, any>> => {
+    const response = await api.get<Record<string, any>>(`/billing/limits/${type}`);
+    return response.data;
+  },
+};
+
+// Analytics Types
+export interface AnalyticsData {
+  totalMessages: number;
+  averageResponseTime: number;
+  tokenUsage: number;
+  errorRate: number;
+  topQueries: Array<{ query: string; count: number }>;
+  messagesOverTime: Array<{ date: string; count: number }>;
+  responseTimeOverTime: Array<{ date: string; avgTime: number }>;
+}
+
+export const analyticsApi = {
+  getAnalytics: async (agentId?: string, period?: string): Promise<AnalyticsData> => {
+    const params = new URLSearchParams();
+    if (agentId) params.append('agentId', agentId);
+    if (period) params.append('period', period);
+    const response = await api.get<AnalyticsData>(`/analytics?${params.toString()}`);
+    return response.data;
+  },
+
+  getUserAnalytics: async (period?: string): Promise<AnalyticsData> => {
+    const params = new URLSearchParams();
+    if (period) params.append('period', period);
+    const response = await api.get<AnalyticsData>(`/analytics/user?${params.toString()}`);
+    return response.data;
+  },
+};
+
+// Audit Logs Types
+export interface AuditLog {
+  id: string;
+  userId: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  oldValues: Record<string, any> | null;
+  newValues: Record<string, any> | null;
+  ipAddress: string;
+  userAgent: string;
+  createdAt: string;
+}
+
+export const auditLogsApi = {
+  getAll: async (filters?: { action?: string; entityType?: string; startDate?: string; endDate?: string }): Promise<AuditLog[]> => {
+    const params = new URLSearchParams();
+    if (filters?.action) params.append('action', filters.action);
+    if (filters?.entityType) params.append('entityType', filters.entityType);
+    if (filters?.startDate) params.append('startDate', filters.startDate);
+    if (filters?.endDate) params.append('endDate', filters.endDate);
+    const response = await api.get<AuditLog[]>(`/audit-logs?${params.toString()}`);
+    return response.data;
+  },
+};
+
 export default api;

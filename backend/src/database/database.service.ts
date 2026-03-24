@@ -251,11 +251,11 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       values.push(data.modelId);
     }
     if (data.config !== undefined) {
-      updates.push(`config = ${paramIndex++}`);
+      updates.push(`config = $${paramIndex++}::jsonb`);
       values.push(JSON.stringify(data.config));
     }
     if (data.token !== undefined) {
-      updates.push(`token = ${paramIndex++}`);
+      updates.push(`token = $${paramIndex++}`);
       values.push(data.token);
     }
 

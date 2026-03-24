@@ -47,6 +47,8 @@ export class DatabaseInitService implements OnModuleInit {
         await this.database.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS phone VARCHAR(20)`);
         await this.database.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url VARCHAR(500)`);
         await this.database.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS two_factor_enabled BOOLEAN DEFAULT FALSE`);
+        await this.database.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS two_factor_secret VARCHAR(255)`);
+        await this.database.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS two_factor_backup_codes TEXT[]`);
         await this.database.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW()`);
       } catch (e) {
         // Columns may already exist, ignore
@@ -169,6 +171,182 @@ export class DatabaseInitService implements OnModuleInit {
       `);
       this.logger.log('Password reset table created');
 
+      // Create plans table
+      await this.database.query(`
+        CREATE TABLE IF NOT EXISTS plans (
+          id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+          name            VARCHAR(100) NOT NULL,
+          stripe_price_id VARCHAR(255) UNIQUE NOT NULL,
+          stripe_product_id VARCHAR(255),
+          features        JSONB NOT NULL DEFAULT '[]',
+          price           INTEGER NOT NULL,
+          currency        VARCHAR(10) NOT NULL DEFAULT 'usd',
+          interval        VARCHAR(20) NOT NULL DEFAULT 'month',
+          limits          JSONB NOT NULL DEFAULT '{}',
+          is_active       BOOLEAN NOT NULL DEFAULT true,
+          created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      this.logger.log('Plans table created');
+
+      // Create subscriptions table
+      await this.database.query(`
+        CREATE TABLE IF NOT EXISTS subscriptions (
+          id                      UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+          user_id                 UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          plan_id                 UUID NOT NULL REFERENCES plans(id),
+          stripe_subscription_id  VARCHAR(255) UNIQUE NOT NULL,
+          stripe_customer_id      VARCHAR(255),
+          status                  VARCHAR(50) NOT NULL DEFAULT 'inactive',
+          current_period_start    TIMESTAMPTZ,
+          current_period_end      TIMESTAMPTZ,
+          cancel_at_period_end    BOOLEAN NOT NULL DEFAULT false,
+          canceled_at             TIMESTAMPTZ,
+          trial_start             TIMESTAMPTZ,
+          trial_end               TIMESTAMPTZ,
+          created_at              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at              TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      this.logger.log('Subscriptions table created');
+
+      // Create invoices table
+      await this.database.query(`
+        CREATE TABLE IF NOT EXISTS invoices (
+          id                  UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+          user_id             UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          subscription_id     UUID REFERENCES subscriptions(id) ON DELETE SET NULL,
+          stripe_invoice_id   VARCHAR(255) UNIQUE NOT NULL,
+          stripe_invoice_url  VARCHAR(500),
+          amount              INTEGER NOT NULL,
+          currency            VARCHAR(10) NOT NULL DEFAULT 'usd',
+          status              VARCHAR(50) NOT NULL DEFAULT 'draft',
+          paid_at             TIMESTAMPTZ,
+          due_date            TIMESTAMPTZ,
+          period_start       TIMESTAMPTZ,
+          period_end         TIMESTAMPTZ,
+          created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      this.logger.log('Invoices table created');
+
+      // Create usage table
+      await this.database.query(`
+        CREATE TABLE IF NOT EXISTS usage (
+          id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+          user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          agent_id        UUID REFERENCES agents(id) ON DELETE CASCADE,
+          plan_id         UUID REFERENCES plans(id),
+          date            DATE NOT NULL DEFAULT CURRENT_DATE,
+          messages_count  INTEGER NOT NULL DEFAULT 0,
+          tokens_used     INTEGER NOT NULL DEFAULT 0,
+          api_calls       INTEGER NOT NULL DEFAULT 0,
+          created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE(user_id, agent_id, date)
+        )
+      `);
+      this.logger.log('Usage table created');
+
+      // Create webhooks table
+      await this.database.query(`
+        CREATE TABLE IF NOT EXISTS webhooks (
+          id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+          user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          url             VARCHAR(500) NOT NULL,
+          events          JSONB NOT NULL DEFAULT '[]',
+          secret          VARCHAR(255) NOT NULL,
+          active          BOOLEAN NOT NULL DEFAULT true,
+          created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          last_triggered_at TIMESTAMPTZ
+        )
+      `);
+      this.logger.log('Webhooks table created');
+
+      // Create api_keys table
+      await this.database.query(`
+        CREATE TABLE IF NOT EXISTS api_keys (
+          id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+          user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          name            VARCHAR(255) NOT NULL,
+          key_hash        VARCHAR(255) NOT NULL,
+          prefix          VARCHAR(20) NOT NULL,
+          permissions     JSONB NOT NULL DEFAULT '[]',
+          last_used_at    TIMESTAMPTZ,
+          expires_at      TIMESTAMPTZ,
+          created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      this.logger.log('API Keys table created');
+
+      // Add satisfaction_rating and response_time to messages
+      try {
+        await this.database.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS satisfaction_rating INTEGER`);
+        await this.database.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS response_time_ms INTEGER`);
+      } catch (e) {
+        // Columns may already exist
+      }
+      this.logger.log('Messages table updated with analytics fields');
+
+      // Create organizations table (for multi-tenancy)
+      await this.database.query(`
+        CREATE TABLE IF NOT EXISTS organizations (
+          id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+          name        VARCHAR(255) NOT NULL,
+          slug        VARCHAR(100) UNIQUE NOT NULL,
+          owner_id    UUID NOT NULL REFERENCES users(id),
+          settings    JSONB DEFAULT '{}',
+          created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      this.logger.log('Organizations table created');
+
+      // Create organization_members table
+      await this.database.query(`
+        CREATE TABLE IF NOT EXISTS organization_members (
+          id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+          organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+          user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          role            VARCHAR(50) NOT NULL DEFAULT 'member',
+          invited_by      UUID REFERENCES users(id),
+          joined_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE(organization_id, user_id)
+        )
+      `);
+      this.logger.log('Organization Members table created');
+
+      // Create audit_logs table
+      await this.database.query(`
+        CREATE TABLE IF NOT EXISTS audit_logs (
+          id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+          user_id    UUID REFERENCES users(id) ON DELETE SET NULL,
+          action     VARCHAR(100) NOT NULL,
+          entity_type VARCHAR(100),
+          entity_id  UUID,
+          old_values JSONB,
+          new_values JSONB,
+          ip_address VARCHAR(45),
+          user_agent TEXT,
+          created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      this.logger.log('Audit Logs table created');
+
+      // Add organization_id to agents table
+      try {
+        await this.database.query(`ALTER TABLE agents ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES organizations(id)`);
+      } catch (e) {
+        // Column may already exist
+      }
+
+      // Seed default plans
+      await this.seedDefaultPlans();
+
       // Create indexes (with try-catch to handle existing indexes)
       const indexes = [
         'CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)',
@@ -270,6 +448,61 @@ export class DatabaseInitService implements OnModuleInit {
       this.logger.log('Default data seeded successfully');
     } catch (error) {
       this.logger.warn('Failed to seed default data (may already exist)', error);
+    }
+  }
+
+  private async seedDefaultPlans() {
+    try {
+      // Seed default plans
+      const plans = [
+        {
+          name: 'Free',
+          stripe_price_id: 'price_free',
+          features: JSON.stringify(['Basic AI models', '3 Agents', '100 messages/month', 'Community support']),
+          price: 0,
+          currency: 'usd',
+          interval: 'month',
+          limits: JSON.stringify({ max_agents: 3, messages_per_month: 100, tokens_per_month: 10000 }),
+        },
+        {
+          name: 'Starter',
+          stripe_price_id: 'price_starter_monthly',
+          features: JSON.stringify(['All AI models', '10 Agents', '5,000 messages/month', 'All channels', 'Email support']),
+          price: 1999,
+          currency: 'usd',
+          interval: 'month',
+          limits: JSON.stringify({ max_agents: 10, messages_per_month: 5000, tokens_per_month: 100000 }),
+        },
+        {
+          name: 'Pro',
+          stripe_price_id: 'price_pro_monthly',
+          features: JSON.stringify(['All AI models', '50 Agents', '25,000 messages/month', 'Priority support', 'Custom branding']),
+          price: 4999,
+          currency: 'usd',
+          interval: 'month',
+          limits: JSON.stringify({ max_agents: 50, messages_per_month: 25000, tokens_per_month: 500000 }),
+        },
+        {
+          name: 'Enterprise',
+          stripe_price_id: 'price_enterprise_monthly',
+          features: JSON.stringify(['Unlimited everything', '24/7 support', 'Custom integrations', 'SLA']),
+          price: 14999,
+          currency: 'usd',
+          interval: 'month',
+          limits: JSON.stringify({ max_agents: -1, messages_per_month: -1, tokens_per_month: -1 }),
+        },
+      ];
+
+      for (const plan of plans) {
+        await this.database.query(
+          'INSERT INTO plans (name, stripe_price_id, features, price, currency, interval, limits, is_active) VALUES ($1, $2, $3, $4, $5, $6, $7, true) ON CONFLICT (stripe_price_id) DO NOTHING',
+          [plan.name, plan.stripe_price_id, plan.features, plan.price, plan.currency, plan.interval, plan.limits]
+        );
+      }
+
+      this.logger.log('Default plans seeded successfully');
+    } catch (error) {
+      this.logger.warn('Failed to seed default plans (may already exist)', error);
     }
   }
 }
